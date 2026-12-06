@@ -99,6 +99,7 @@ public final class WizardryCasting {
     }
 
     public static void face(EntityLivingBase caster, EntityLivingBase target) {
+        if (caster == target) return;
         double dx = target.posX - caster.posX;
         double dz = target.posZ - caster.posZ;
         double dy = target.posY + target.getEyeHeight() - (caster.posY + caster.getEyeHeight());

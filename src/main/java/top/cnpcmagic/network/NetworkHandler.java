@@ -20,5 +20,6 @@ public final class NetworkHandler {
         CHANNEL.registerMessage(C2SPreviewStart.Handler.class, C2SPreviewStart.class, 2, Side.SERVER);
         CHANNEL.registerMessage(C2SPreviewStop.Handler.class, C2SPreviewStop.class, 3, Side.SERVER);
         CHANNEL.registerMessage(S2CPreviewStatus.Handler.class, S2CPreviewStatus.class, 4, Side.CLIENT);
+        CHANNEL.registerMessage(S2CPreviewScene.Handler.class, S2CPreviewScene.class, 5, Side.CLIENT);
     }
 }

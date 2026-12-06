@@ -1,6 +1,8 @@
 package top.cnpcmagic.data;
 
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
+import net.minecraft.nbt.NBTTagString;
 import net.minecraft.util.math.MathHelper;
 import noppes.npcs.entity.EntityNPCInterface;
 import top.cnpcmagic.wizardry.WizardrySpells;
@@ -12,6 +14,8 @@ public final class MagicRule {
     public static final int MAX_RANGE = 64;
     public static final int DEFAULT_DURATION_TICKS = 50;
     public static final int MAX_DURATION_TICKS = 72000;
+    public static final int SPEECH_LINES = 3;
+    public static final int MAX_SPEECH_LENGTH = 256;
 
     public String spellId = "";
     public int level = 1;
@@ -21,6 +25,11 @@ public final class MagicRule {
     public int durationTicks = DEFAULT_DURATION_TICKS;
     public boolean enabled;
     public boolean independent;
+    public final String[] speech = new String[SPEECH_LINES];
+
+    public MagicRule() {
+        java.util.Arrays.fill(speech, "");
+    }
 
     public NBTTagCompound write() {
         NBTTagCompound tag = new NBTTagCompound();
@@ -32,6 +41,9 @@ public final class MagicRule {
         tag.setInteger("duration", durationTicks);
         tag.setBoolean("enabled", enabled);
         tag.setBoolean("independent", independent);
+        NBTTagList lines = new NBTTagList();
+        for (String line : speech) lines.appendTag(new NBTTagString(line));
+        tag.setTag("speech", lines);
         return tag;
     }
 
@@ -46,6 +58,11 @@ public final class MagicRule {
             ? MathHelper.clamp(tag.getInteger("duration"), 1, MAX_DURATION_TICKS) : DEFAULT_DURATION_TICKS;
         rule.enabled = tag.getBoolean("enabled");
         rule.independent = tag.getBoolean("independent");
+        NBTTagList lines = tag.getTagList("speech", 8);
+        for (int i = 0; i < SPEECH_LINES; i++) {
+            String line = lines.getStringTagAt(i);
+            rule.speech[i] = line.substring(0, Math.min(line.length(), MAX_SPEECH_LENGTH)).trim();
+        }
         return rule;
     }
 

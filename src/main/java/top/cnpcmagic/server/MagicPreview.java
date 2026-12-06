@@ -1,6 +1,8 @@
 package top.cnpcmagic.server;
 
 import electroblob.wizardry.spell.Spell;
+import io.netty.buffer.Unpooled;
+import java.io.IOException;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -9,12 +11,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityList;
 import net.minecraft.entity.SharedMonsterAttributes;
 import net.minecraft.entity.passive.EntityCow;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.init.Blocks;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
+import net.minecraft.network.PacketBuffer;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.DimensionType;
@@ -24,12 +29,12 @@ import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.DimensionManager;
 import net.minecraftforge.common.util.ITeleporter;
 import net.minecraftforge.event.world.WorldEvent;
-import net.minecraftforge.fml.common.event.FMLServerStartedEvent;
 import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.PlayerEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import net.minecraftforge.fml.common.FMLCommonHandler;
+import net.minecraftforge.fml.common.registry.IEntityAdditionalSpawnData;
 import noppes.npcs.CustomNpcsPermissions;
 import noppes.npcs.NoppesUtilServer;
 import noppes.npcs.entity.EntityCustomNpc;
@@ -39,11 +44,12 @@ import top.cnpcmagic.data.MagicDataAccess;
 import top.cnpcmagic.data.MagicRule;
 import top.cnpcmagic.network.NetworkHandler;
 import top.cnpcmagic.network.S2CPreviewStatus;
+import top.cnpcmagic.network.S2CPreviewScene;
 import top.cnpcmagic.wizardry.CastHandle;
 import top.cnpcmagic.wizardry.WizardryCasting;
 import top.cnpcmagic.wizardry.WizardrySpells;
 
-/** Runs preview spells only in a non-persistent, isolated dimension. */
+/** Runs preview spells only in an isolated dimension backed by a separate Temp directory. */
 public final class MagicPreview {
     public static final int DIMENSION_ID = DimensionManager.getNextFreeDimId();
     public static final DimensionType DIMENSION_TYPE = DimensionType.register(
@@ -55,7 +61,7 @@ public final class MagicPreview {
     private static final Map<UUID, Session> SESSIONS = new HashMap<>();
     private static final Map<UUID, UUID> PREVIEW_ACTORS = new HashMap<>();
     private static final Set<Integer> SLOTS = new HashSet<>();
-    private static String saveFolder = "cnpcmagic-preview";
+    private static final String SAVE_ID = UUID.randomUUID().toString();
 
     private MagicPreview() {
     }
@@ -64,16 +70,14 @@ public final class MagicPreview {
         DimensionManager.registerDimension(DIMENSION_ID, DIMENSION_TYPE);
     }
 
-    public static String getSaveFolder() {
-        return saveFolder;
+    public static String getSaveFolder(World world) {
+        File worldRoot = world.getSaveHandler().getWorldDirectory().getAbsoluteFile();
+        File isolatedRoot = new File(worldRoot.getParentFile(), "Temp/cnpcmagic-preview-" + SAVE_ID);
+        return worldRoot.toPath().relativize(isolatedRoot.toPath()).toString();
     }
 
     public static boolean isPreviewEntity(Entity entity) {
         return entity != null && PREVIEW_ACTORS.containsKey(entity.getUniqueID());
-    }
-
-    public static void serverStarted(FMLServerStartedEvent event) {
-        configureSaveFolder(FMLCommonHandler.instance().getMinecraftServerInstance());
     }
 
     @SubscribeEvent
@@ -104,7 +108,6 @@ public final class MagicPreview {
         }
 
         MinecraftServer server = player.getServer();
-        configureSaveFolder(server);
         DimensionManager.initDimension(DIMENSION_ID);
         WorldServer arena = server.getWorld(DIMENSION_ID);
         if (arena == null || !arena.disableLevelSaving) {
@@ -122,30 +125,19 @@ public final class MagicPreview {
             return;
         }
 
-        NBTTagCompound saved = savePlayerState(player, original);
-        player.getEntityData().setTag(RETURN_KEY, saved);
-        session.saved = saved;
         SESSIONS.put(player.getUniqueID(), session);
-
+        send(player, npcId.toString(), "READY");
         try {
-            player.setGameType(GameType.SPECTATOR);
-            EntityPlayerMP moved = (EntityPlayerMP) player.changeDimension(DIMENSION_ID,
-                teleporter(origin.getX() + 0.5, origin.getY() + 0.1, origin.getZ() - 10.5, 0, 0));
-            if (moved == null || moved.dimension != DIMENSION_ID) throw new IllegalStateException("dimension transfer failed");
-            moved.connection.setPlayerLocation(origin.getX() + 0.5, origin.getY() + 0.1,
-                origin.getZ() - 10.5, 0, 0);
-            send(moved, npcId.toString(), "READY");
-        } catch (RuntimeException | LinkageError error) {
-            CNPCMagic.LOGGER.error("Could not enter the isolated spell preview", error);
-            finish(player, false);
-            send(player, npcId.toString(), "FAILED");
+            session.sendScene(player);
+        } catch (IOException | RuntimeException error) {
+            CNPCMagic.LOGGER.error("Could not open the spell preview scene", error);
+            finish(player, true);
         }
     }
 
     public static void finish(EntityPlayerMP player, boolean notify) {
         Session session = SESSIONS.remove(player.getUniqueID());
         NBTTagCompound saved = player.getEntityData().getCompoundTag(RETURN_KEY).copy();
-        if (saved.getKeySet().isEmpty() && session != null) saved = session.saved.copy();
         if (session != null) {
             session.clear();
             SLOTS.remove(session.slot);
@@ -154,14 +146,14 @@ public final class MagicPreview {
         if (!saved.getKeySet().isEmpty()) {
             restorePlayer(player, saved, session == null ? null : session.original);
         }
-        if (notify) send(player, saved.getString("npc"), "RETURNED");
+        if (notify && session != null) send(player, session.original.getUniqueID().toString(), "RETURNED");
     }
 
     @SubscribeEvent
     public static void changedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (!(event.player instanceof EntityPlayerMP)) return;
         EntityPlayerMP player = (EntityPlayerMP) event.player;
-        if (player.dimension != DIMENSION_ID && SESSIONS.containsKey(player.getUniqueID())) finish(player, true);
+        if (SESSIONS.containsKey(player.getUniqueID())) finish(player, true);
     }
 
     @SubscribeEvent
@@ -183,13 +175,14 @@ public final class MagicPreview {
         for (Map.Entry<UUID, Session> entry : new ArrayList<>(SESSIONS.entrySet())) {
             EntityPlayerMP player = findPlayer(entry.getValue().arena.getMinecraftServer(), entry.getKey());
             Session session = entry.getValue();
+            session.arena.resetUpdateEntityTick();
             if (player == null) {
                 session.clear();
                 SESSIONS.remove(entry.getKey());
                 SLOTS.remove(session.slot);
                 continue;
             }
-            if (player.dimension != DIMENSION_ID || ++session.ticks > PREVIEW_TIMEOUT) {
+            if (player.world != session.original.world || ++session.ticks > PREVIEW_TIMEOUT) {
                 finish(player, true);
                 continue;
             }
@@ -210,7 +203,8 @@ public final class MagicPreview {
                     send(player, session.original.getUniqueID().toString(), success ? "COMPLETE" : "FAILED");
                 }
                 if (session.completed && session.ticks >= session.cleanupAt) session.clearActors();
-            } catch (RuntimeException | LinkageError error) {
+                if (session.ticks % 2 == 0) session.sendScene(player);
+            } catch (IOException | RuntimeException | LinkageError error) {
                 CNPCMagic.LOGGER.error("Wizardry preview cast failed", error);
                 session.clear();
                 session.completed = true;
@@ -248,14 +242,6 @@ public final class MagicPreview {
         SLOTS.clear();
     }
 
-    private static void configureSaveFolder(MinecraftServer server) {
-        WorldServer overworld = server.getWorld(0);
-        if (overworld == null) return;
-        File worldRoot = overworld.getSaveHandler().getWorldDirectory().getAbsoluteFile();
-        File isolatedRoot = new File(worldRoot, "cnpcmagic-preview").getAbsoluteFile();
-        saveFolder = worldRoot.toPath().relativize(isolatedRoot.toPath()).toString();
-    }
-
     private static int allocateSlot() {
         int slot = 0;
         while (SLOTS.contains(slot)) slot++;
@@ -263,20 +249,11 @@ public final class MagicPreview {
         return slot;
     }
 
-    private static NBTTagCompound savePlayerState(EntityPlayerMP player, EntityNPCInterface npc) {
-        NBTTagCompound saved = new NBTTagCompound();
-        saved.setInteger("dimension", player.dimension);
-        saved.setDouble("x", player.posX);
-        saved.setDouble("y", player.posY);
-        saved.setDouble("z", player.posZ);
-        saved.setFloat("yaw", player.rotationYaw);
-        saved.setFloat("pitch", player.rotationPitch);
-        saved.setInteger("gameType", player.interactionManager.getGameType().getID());
-        saved.setString("npc", npc.getUniqueID().toString());
-        return saved;
-    }
-
+    /** Recovery for players saved inside a preview by older releases. New previews never move players. */
     private static void restorePlayer(EntityPlayerMP player, NBTTagCompound saved, EntityNPCInterface original) {
+        player.getEntityData().removeTag(RETURN_KEY);
+        // A record left on a player already outside the arena is stale, not a pending transfer.
+        if (player.world.provider.getDimensionType() != DIMENSION_TYPE) return;
         MinecraftServer server = player.getServer();
         int dimension = saved.getInteger("dimension");
         WorldServer destination = server.getWorld(dimension);
@@ -310,7 +287,6 @@ public final class MagicPreview {
         }
         if (npc != null && !npc.isDead && npc.world == destination) {
             NoppesUtilServer.setEditingNpc(player, npc);
-            player.getEntityData().removeTag(RETURN_KEY);
         }
     }
 
@@ -345,7 +321,6 @@ public final class MagicPreview {
         private final int slot;
         private EntityCustomNpc caster;
         private EntityCow target;
-        private NBTTagCompound saved = new NBTTagCompound();
         private CastHandle cast;
         private int ticks;
         private int cleanupAt;
@@ -365,10 +340,11 @@ public final class MagicPreview {
 
         private boolean spawnActors() {
             prepareArena();
-            NBTTagCompound data = new NBTTagCompound();
-            original.writeToNBT(data);
             caster = new EntityCustomNpc(arena);
-            caster.readFromNBT(data);
+            caster.display.readToNBT(original.display.writeToNBT(new NBTTagCompound()));
+            if (original instanceof EntityCustomNpc) {
+                caster.modelData.readFromNBT(((EntityCustomNpc) original).modelData.writeToNBT());
+            }
             caster.setUniqueId(UUID.randomUUID());
             caster.setNoAI(true);
             caster.enablePersistence();
@@ -393,7 +369,56 @@ public final class MagicPreview {
             return arena.spawnEntity(caster) && arena.spawnEntity(target);
         }
 
+        private void sendScene(EntityPlayerMP player) throws IOException {
+            NBTTagCompound scene = new NBTTagCompound();
+            scene.setString("npc", original.getUniqueID().toString());
+            scene.setString("spell", spell.getRegistryName().toString());
+            scene.setInteger("level", level);
+            scene.setInteger("ticks", ticks);
+            scene.setBoolean("casting", started && !completed);
+            scene.setInteger("caster", caster == null ? -1 : caster.getEntityId());
+            scene.setInteger("target", target == null ? -1 : target.getEntityId());
+            scene.setInteger("originX", origin.getX());
+            NBTTagList entities = new NBTTagList();
+            for (Entity entity : new ArrayList<>(arena.loadedEntityList)) {
+                if (entity instanceof EntityPlayer || entity.isDead
+                    || Math.abs(entity.posX - origin.getX()) > 28 || Math.abs(entity.posZ) > 28) continue;
+                if (EntityList.getKey(entity) == null) continue;
+                NBTTagCompound data = entity.writeToNBT(new NBTTagCompound());
+                data.setString("id", EntityList.getKey(entity).toString());
+                if (entity instanceof EntityCustomNpc) {
+                    EntityCustomNpc npc = (EntityCustomNpc) entity;
+                    npc.display.writeToNBT(data);
+                    data.setTag("NpcModelData", npc.modelData.writeToNBT());
+                }
+                data.setInteger("sceneId", entity.getEntityId());
+                data.setInteger("sceneAge", entity.ticksExisted);
+                PacketBuffer buffer = new PacketBuffer(Unpooled.buffer());
+                try {
+                    entity.getDataManager().writeEntries(buffer);
+                    byte[] metadata = new byte[buffer.readableBytes()];
+                    buffer.readBytes(metadata);
+                    data.setByteArray("sceneMetadata", metadata);
+                    buffer.clear();
+                    if (entity instanceof IEntityAdditionalSpawnData) {
+                        ((IEntityAdditionalSpawnData) entity).writeSpawnData(buffer);
+                        byte[] spawnData = new byte[buffer.readableBytes()];
+                        buffer.readBytes(spawnData);
+                        data.setByteArray("sceneSpawnData", spawnData);
+                    }
+                } finally {
+                    buffer.release();
+                }
+                entities.appendTag(data);
+            }
+            scene.setTag("entities", entities);
+            NetworkHandler.CHANNEL.sendTo(new S2CPreviewScene(scene), player);
+        }
+
         private void prepareArena() {
+            for (int x = -2; x <= 2; x++) {
+                for (int z = -2; z <= 2; z++) arena.getChunk((origin.getX() >> 4) + x, z);
+            }
             for (int x = -8; x <= 8; x++) {
                 for (int z = -14; z <= 14; z++) {
                     arena.setBlockState(origin.add(x, -1, z), Blocks.STONE.getDefaultState(), 2);

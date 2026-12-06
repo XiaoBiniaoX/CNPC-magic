@@ -19,12 +19,14 @@ import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import noppes.npcs.entity.EntityNPCInterface;
+import noppes.npcs.controllers.data.Line;
 import top.cnpcmagic.CNPCMagic;
 import top.cnpcmagic.data.MagicDataStore;
 import top.cnpcmagic.data.MagicRule;
 import top.cnpcmagic.wizardry.CastHandle;
 import top.cnpcmagic.wizardry.WizardryCasting;
 import top.cnpcmagic.wizardry.WizardrySpells;
+import top.cnpcmagic.wizardry.WizardrySupport;
 import top.cnpcmagic.wizardry.MagicCasterAccess;
 import electroblob.wizardry.entity.living.ISpellCaster;
 import electroblob.wizardry.registry.Spells;
@@ -47,18 +49,18 @@ public final class MagicCombatHandler {
         }
 
         EntityLivingBase target = npc.getAttackTarget();
-        NpcState state = STATES.get(npc.getUniqueID());
-        if (!validTarget(npc, target)) {
-            if (state != null) cancelAll(npc, state);
+        List<MagicRule> rules = MagicDataStore.get(npc.getServer()).getRules(npc);
+        if (rules.isEmpty()) {
+            reset(npc);
             return;
         }
+        NpcState state = STATES.get(npc.getUniqueID());
         if (state == null) {
             state = new NpcState(npc);
             STATES.put(npc.getUniqueID(), state);
         }
 
         long now = npc.world.getTotalWorldTime();
-        List<MagicRule> rules = MagicDataStore.get(npc.getServer()).getRules(npc);
         List<MagicRule> ordered = new ArrayList<>();
         for (MagicRule rule : rules) if (!rule.independent) ordered.add(rule);
         tickOrdered(npc, target, state, now, ordered);
@@ -71,11 +73,12 @@ public final class MagicCombatHandler {
         }
     }
 
-    private static void tickOrdered(EntityNPCInterface npc, EntityLivingBase target, NpcState state,
+    private static void tickOrdered(EntityNPCInterface npc, EntityLivingBase enemy, NpcState state,
                                     long now, List<MagicRule> rules) {
         if (state.active != null) {
-            if (state.targetId != target.getEntityId() || !rules.contains(state.activeRule)
-                || !state.activeRule.enabled) {
+            EntityLivingBase target = state.target;
+            if (!rules.contains(state.activeRule) || !usable(npc, target, state.activeRule)
+                || !WizardrySupport.validTarget(npc, enemy, state.activeRule, target)) {
                 cancelOrdered(npc, state, now);
                 return;
             }
@@ -90,6 +93,7 @@ public final class MagicCombatHandler {
                     }
                     state.active = null;
                     state.activeRule = null;
+                    state.target = null;
                     state.nextCast = now + 10;
                 }
             } catch (RuntimeException | LinkageError error) {
@@ -103,16 +107,18 @@ public final class MagicCombatHandler {
         for (int offset = 0; offset < rules.size(); offset++) {
             int index = Math.floorMod(state.nextIndex + offset, rules.size());
             MagicRule rule = rules.get(index);
-            if (!usable(npc, target, rule)) continue;
+            if (!rule.enabled || rule.spellId.isEmpty()) continue;
             RuleState runtime = state.rules.computeIfAbsent(rule, ignored -> new RuleState());
             if (now < runtime.readyAt) continue;
             try {
+                EntityLivingBase target = WizardrySupport.selectTarget(npc, enemy, rule);
+                if (!usable(npc, target, rule)) continue;
                 Spell spell = WizardrySpells.get(rule.spellId);
                 CastHandle handle = WizardryCasting.start(npc, spell, rule.level, target, rule.durationTicks);
                 if (handle != null) {
                     state.active = handle;
                     state.activeRule = rule;
-                    state.targetId = target.getEntityId();
+                    state.target = target;
                     state.nextIndex = index;
                     return;
                 }
@@ -124,7 +130,7 @@ public final class MagicCombatHandler {
         }
     }
 
-    private static void tickIndependent(EntityNPCInterface npc, EntityLivingBase target, NpcState state,
+    private static void tickIndependent(EntityNPCInterface npc, EntityLivingBase enemy, NpcState state,
                                         long now, List<MagicRule> rules) {
         for (MagicRule rule : rules) {
             RuleState runtime = state.rules.get(rule);
@@ -132,6 +138,7 @@ public final class MagicCombatHandler {
                 if (runtime != null && runtime.active != null) {
                     cancelHandle(npc, runtime.active);
                     runtime.active = null;
+                    runtime.target = null;
                 }
                 continue;
             }
@@ -140,9 +147,11 @@ public final class MagicCombatHandler {
                 state.rules.put(rule, runtime);
             }
             if (runtime.active != null) {
-                if (runtime.targetId != target.getEntityId()) {
+                EntityLivingBase target = runtime.target;
+                if (!usable(npc, target, rule) || !WizardrySupport.validTarget(npc, enemy, rule, target)) {
                     cancelHandle(npc, runtime.active);
                     runtime.active = null;
+                    runtime.target = null;
                     runtime.readyAt = now + 20;
                     continue;
                 }
@@ -152,21 +161,32 @@ public final class MagicCombatHandler {
                         if (runtime.active.wasSuccessful()) runtime.completed(now, rule);
                         else runtime.readyAt = now + 20;
                         runtime.active = null;
+                        runtime.target = null;
                     }
                 } catch (RuntimeException | LinkageError error) {
                     cancelHandle(npc, runtime.active);
                     runtime.active = null;
+                    runtime.target = null;
                     runtime.readyAt = now + 100;
                     log("Independent NPC spell tick failed: " + rule.spellId, error);
                 }
                 continue;
             }
-            if (now < runtime.readyAt || !usable(npc, target, rule)) continue;
+            if (now < runtime.readyAt) continue;
             try {
+                EntityLivingBase target = WizardrySupport.selectTarget(npc, enemy, rule);
+                if (!usable(npc, target, rule)) continue;
                 runtime.active = WizardryCasting.start(npc, WizardrySpells.get(rule.spellId), rule.level,
                     target, rule.durationTicks);
                 if (runtime.active == null) runtime.readyAt = now + 20;
-                else runtime.targetId = target.getEntityId();
+                else {
+                    runtime.target = target;
+                    List<String> lines = new ArrayList<>();
+                    for (String line : rule.speech) if (!line.isEmpty()) lines.add(line);
+                    if (!lines.isEmpty()) {
+                        npc.saySurrounding(new Line(lines.get(npc.getRNG().nextInt(lines.size()))));
+                    }
+                }
             } catch (RuntimeException | LinkageError error) {
                 runtime.readyAt = now + 100;
                 log("Independent NPC spell start failed: " + rule.spellId, error);
@@ -175,18 +195,20 @@ public final class MagicCombatHandler {
     }
 
     private static boolean usable(EntityNPCInterface npc, EntityLivingBase target, MagicRule rule) {
-        return rule.enabled && !rule.spellId.isEmpty() && WizardrySpells.isSupported(rule.spellId, npc)
+        return validTarget(npc, target) && rule.enabled && !rule.spellId.isEmpty()
+            && WizardrySpells.isSupported(rule.spellId, npc)
             && npc.getDistanceSq(target) <= (double) rule.range * rule.range;
     }
 
     private static boolean validTarget(EntityNPCInterface npc, EntityLivingBase target) {
-        return target != null && !target.isDead && target.world == npc.world;
+        return target != null && target.isEntityAlive() && target.world == npc.world;
     }
 
     private static void cancelOrdered(EntityNPCInterface npc, NpcState state, long now) {
         if (state.active != null) cancelHandle(npc, state.active);
         state.active = null;
         state.activeRule = null;
+        state.target = null;
         state.nextCast = now + 20;
     }
 
@@ -195,6 +217,7 @@ public final class MagicCombatHandler {
         for (RuleState runtime : state.rules.values()) {
             if (runtime.active != null) cancelHandle(npc, runtime.active);
             runtime.active = null;
+            runtime.target = null;
         }
     }
 
@@ -260,7 +283,7 @@ public final class MagicCombatHandler {
 
     private static final class NpcState {
         private final EntityNPCInterface npc;
-        private int targetId = -1;
+        private EntityLivingBase target;
         private int nextIndex;
         private long nextCast;
         private CastHandle active;
@@ -275,7 +298,7 @@ public final class MagicCombatHandler {
     private static final class RuleState {
         private int casts;
         private long readyAt;
-        private int targetId = -1;
+        private EntityLivingBase target;
         private CastHandle active;
 
         private boolean completed(long now, MagicRule rule) {

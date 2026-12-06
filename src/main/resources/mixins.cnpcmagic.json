@@ -10,6 +10,9 @@
     "MixinLivingScriptMagic",
     "MixinScriptCarrierMagic",
     "MixinShieldSpells",
+    "MixinSpellBuff",
+    "MixinSpellAreaEffect",
+    "MixinHealAlly",
     "MixinSpellRay",
     "MixinEntityShield"
   ],

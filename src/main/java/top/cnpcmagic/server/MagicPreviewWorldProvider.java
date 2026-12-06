@@ -3,7 +3,7 @@ package top.cnpcmagic.server;
 import net.minecraft.world.DimensionType;
 import net.minecraft.world.WorldProviderSurface;
 
-/** Uses a dedicated relative save folder instead of Forge's DIM{id} folder. */
+/** Keeps preview region and MapStorage files outside the ordinary world's directory. */
 public final class MagicPreviewWorldProvider extends WorldProviderSurface {
     @Override
     public DimensionType getDimensionType() {
@@ -12,6 +12,6 @@ public final class MagicPreviewWorldProvider extends WorldProviderSurface {
 
     @Override
     public String getSaveFolder() {
-        return MagicPreview.getSaveFolder();
+        return MagicPreview.getSaveFolder(world);
     }
 }

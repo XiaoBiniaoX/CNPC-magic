@@ -56,6 +56,8 @@ public final class GuiNpcMagic extends GuiNPCInterface2
     private final List<Spell> pickerMatches = new ArrayList<>();
     private String pickerSelectedId = "";
     private int pickerScroll;
+    private MagicRule speechRule;
+    private GuiTextField[] speechFields;
 
     public GuiNpcMagic(EntityNPCInterface npc) {
         super(npc, 7);
@@ -138,6 +140,9 @@ public final class GuiNpcMagic extends GuiNPCInterface2
         addLabel(new GuiNpcLabel(8, "cnpcmagic.gui.independent", x, y + 5));
         addButton(new GuiNpcButton(12, x + 102, y, 64, 18,
             new String[]{"cnpcmagic.gui.off", "cnpcmagic.gui.on"}, rule.independent ? 1 : 0));
+        if (rule.independent) {
+            addButton(new GuiNpcButton(21, x + 172, y, 80, 18, "cnpcmagic.gui.speech"));
+        }
 
         y += 20;
         addLabel(new GuiNpcLabel(2, "cnpcmagic.gui.spell", x, y + 5));
@@ -184,6 +189,7 @@ public final class GuiNpcMagic extends GuiNPCInterface2
         drawStyledFields(mouseX, mouseY);
         drawStyledButtons(mouseX, mouseY);
         if (spellPickerOpen) drawSpellPicker(mouseX, mouseY);
+        if (speechFields != null) drawSpeechEditor();
     }
 
     private void drawEditorSurface() {
@@ -304,7 +310,7 @@ public final class GuiNpcMagic extends GuiNPCInterface2
             if (!(button instanceof GuiNpcButton)) continue;
             GuiNpcButton npcButton = (GuiNpcButton) button;
             int id = npcButton.field_146127_k;
-            if (id < 10 || id > 20) continue;
+            if (id < 10 || id > 21) continue;
             boolean active = (id == 10 || id == 12) && npcButton.getValue() == 1 || id == 19;
             boolean hovered = mouseX >= npcButton.x && mouseY >= npcButton.y
                 && mouseX < npcButton.x + npcButton.width && mouseY < npcButton.y + npcButton.height;
@@ -332,6 +338,9 @@ public final class GuiNpcMagic extends GuiNPCInterface2
     public void func_73876_c() {
         super.func_73876_c();
         if (spellPickerOpen) spellSearch.updateCursorCounter();
+        if (speechFields != null) {
+            for (GuiTextField field : speechFields) field.updateCursorCounter();
+        }
     }
 
     private GuiNpcTextField numberField(int id, int x, int y, int value, int min, int max, int def) {
@@ -429,6 +438,9 @@ public final class GuiNpcMagic extends GuiNPCInterface2
                     status = "cnpcmagic.preview.starting";
                 }
                 break;
+            case 21:
+                if (rule != null && rule.independent) openSpeechEditor(rule);
+                break;
             default:
                 break;
         }
@@ -469,6 +481,63 @@ public final class GuiNpcMagic extends GuiNPCInterface2
 
     private int pickerX() { return (width - 320) / 2; }
     private int pickerY() { return (height - 176) / 2; }
+
+    private void openSpeechEditor(MagicRule rule) {
+        GuiNpcTextField.unfocus();
+        speechRule = rule;
+        speechFields = new GuiTextField[MagicRule.SPEECH_LINES];
+        for (int i = 0; i < speechFields.length; i++) {
+            GuiTextField field = new GuiTextField(91 + i, getFontRenderer(),
+                pickerX() + 26, pickerY() + 32 + i * 29, 284, 18);
+            field.setMaxStringLength(MagicRule.MAX_SPEECH_LENGTH);
+            field.setText(rule.speech[i]);
+            field.setEnableBackgroundDrawing(false);
+            field.setTextColor(INK);
+            speechFields[i] = field;
+        }
+        speechFields[0].setFocused(true);
+    }
+
+    private void drawSpeechEditor() {
+        int x = pickerX(), y = pickerY();
+        drawRect(0, 0, width, height, 0xA019211F);
+        drawRect(x, y, x + 320, y + 176, 0xFFE4E0D5);
+        drawFrame(x, y, 320, 176, DEEP_INK);
+        drawRect(x + 1, y + 1, x + 319, y + 22, DEEP_INK);
+        drawRect(x + 1, y + 21, x + 319, y + 23, BRASS);
+        getFontRenderer().drawString(I18n.translateToLocal("cnpcmagic.gui.speech"), x + 8, y + 8, 0xFFF0ECE2);
+        for (int i = 0; i < speechFields.length; i++) {
+            GuiTextField field = speechFields[i];
+            field.x = x + 26;
+            field.y = y + 32 + i * 29;
+            getFontRenderer().drawString(Integer.toString(i + 1), x + 10, field.y + 5, INK);
+            drawRect(field.x - 2, field.y - 2, field.x + field.width + 2, field.y + 20, PAPER);
+            drawFrame(field.x - 2, field.y - 2, field.width + 4, 22, field.isFocused() ? SAGE : 0xFFB3AA96);
+            field.drawTextBox();
+        }
+        getFontRenderer().drawSplitString(I18n.translateToLocal("cnpcmagic.gui.speechHint"),
+            x + 8, y + 116, 304, INK);
+        drawRect(x + 8, y + 151, x + 72, y + 169, PAPER);
+        drawFrame(x + 8, y + 151, 64, 18, 0xFFB4BBB0);
+        drawRect(x + 248, y + 151, x + 312, y + 169, SAGE);
+        drawFrame(x + 248, y + 151, 64, 18, DEEP_INK);
+        drawCenteredString(getFontRenderer(), I18n.translateToLocal("cnpcmagic.gui.cancel"), x + 40, y + 156, INK);
+        drawCenteredString(getFontRenderer(), I18n.translateToLocal("cnpcmagic.gui.done"), x + 280, y + 156, 0xFFFFFFFF);
+    }
+
+    private void finishSpeechEditor(boolean accept) {
+        if (accept) {
+            for (int i = 0; i < speechFields.length; i++) {
+                String line = speechFields[i].getText().trim();
+                if (!line.equals(speechRule.speech[i])) {
+                    speechRule.speech[i] = line;
+                    markDirty();
+                }
+            }
+        }
+        speechFields = null;
+        speechRule = null;
+    }
 
     private void refreshPickerResults() {
         String query = spellSearch.getText().trim().toLowerCase(Locale.ROOT);
@@ -574,6 +643,14 @@ public final class GuiNpcMagic extends GuiNPCInterface2
 
     @Override
     public void func_73864_a(int mouseX, int mouseY, int button) {
+        if (speechFields != null) {
+            for (GuiTextField field : speechFields) field.mouseClicked(mouseX, mouseY, button);
+            if (button == 0 && mouseY >= pickerY() + 151 && mouseY < pickerY() + 169) {
+                if (mouseX >= pickerX() + 8 && mouseX < pickerX() + 72) finishSpeechEditor(false);
+                else if (mouseX >= pickerX() + 248 && mouseX < pickerX() + 312) finishSpeechEditor(true);
+            }
+            return;
+        }
         if (!spellPickerOpen) {
             super.func_73864_a(mouseX, mouseY, button);
             return;
@@ -596,6 +673,22 @@ public final class GuiNpcMagic extends GuiNPCInterface2
 
     @Override
     public void func_73869_a(char typedChar, int keyCode) {
+        if (speechFields != null) {
+            if (keyCode == Keyboard.KEY_ESCAPE) finishSpeechEditor(false);
+            else if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER) finishSpeechEditor(true);
+            else if (keyCode == Keyboard.KEY_TAB) {
+                int focused = -1;
+                for (int i = 0; i < speechFields.length; i++) {
+                    if (speechFields[i].isFocused()) focused = i;
+                    speechFields[i].setFocused(false);
+                }
+                int step = isShiftKeyDown() ? -1 : 1;
+                speechFields[Math.floorMod(focused + step, speechFields.length)].setFocused(true);
+            } else {
+                for (GuiTextField field : speechFields) field.textboxKeyTyped(typedChar, keyCode);
+            }
+            return;
+        }
         if (!spellPickerOpen) {
             super.func_73869_a(typedChar, keyCode);
             return;
@@ -631,6 +724,7 @@ public final class GuiNpcMagic extends GuiNPCInterface2
 
     @Override
     public void handleMouseInput() throws java.io.IOException {
+        if (speechFields != null && Mouse.getEventDWheel() != 0) return;
         if (spellPickerOpen && Mouse.getEventDWheel() != 0) {
             int mouseX = Mouse.getEventX() * width / mc.displayWidth;
             int mouseY = height - Mouse.getEventY() * height / mc.displayHeight - 1;
