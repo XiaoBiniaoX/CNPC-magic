@@ -45,6 +45,7 @@ public final class RewriteVerification {
             for (String id : List.of("irons_spellbooks", "goety", "ebwizardry", "ars_nouveau"))
                 check((MagicProviders.get(id) != null) == ModList.get().isLoaded(id), "optional provider " + id);
             PersistenceVerification.run(event.getServer(), Boolean.getBoolean("cnpcmagic.verify.reload"));
+            SpeechVerification.run(world, Boolean.getBoolean("cnpcmagic.verify.reload"));
             SpellLibrary library = SpellLibrary.get(event.getServer());
             if (Boolean.getBoolean("cnpcmagic.verify.reload")) {
                 check(library.spells.containsKey("cnpcmagic:verify_instant"), "custom definition survives restart");
@@ -55,6 +56,7 @@ public final class RewriteVerification {
             for (int x = -1; x <= 4; x++) for (int z = -1; z <= 1; z++) world.setChunkForced(x, z, true);
             for (int x = -2; x <= 62; x++) for (int z = -2; z <= 5; z++) world.setBlock(new BlockPos(x, 79, z), Blocks.STONE.defaultBlockState(), 3);
             ConditionVerification.run(world);
+            SupportVerification.run(world);
             caster = CustomEntities.entityCustomNpc.create(world);
             check(caster != null, "NPC created"); caster.moveTo(0, 80, 0, -90, 0); caster.setNoAi(true); caster.setPersistenceRequired(); world.addFreshEntity(caster);
             int x = 4;

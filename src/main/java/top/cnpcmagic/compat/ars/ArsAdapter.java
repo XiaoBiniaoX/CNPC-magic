@@ -118,6 +118,13 @@ public final class ArsAdapter {
         if (spell == null || target == null) {
             return null;
         }
+        if (top.cnpcmagic.provider.MagicProviders.get("ars_nouveau").supportSpell(caster, id) != null
+            && top.cnpcmagic.provider.SupportSpell.recipient(caster) == target
+            && (spell.recipe.get(0) instanceof MethodSelf || spell.recipe.get(0) instanceof MethodUnderfoot)) {
+            var recipe = new ArrayList<>(spell.recipe);
+            recipe.set(0, MethodTouch.INSTANCE);
+            spell = new Spell(recipe);
+        }
         // EntitySpellResolver waives mana, but onCastOnEntity() reports nothing, so gate on validation first.
         EntitySpellResolver resolver = new EntitySpellResolver(
             SpellContext.fromEntity(spell, caster, ItemStack.EMPTY));

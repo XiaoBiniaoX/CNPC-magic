@@ -82,7 +82,10 @@ public final class GoetyAdapter {
         }
         ItemStack staff = makeStaff(id);
         SpellStat stats = spell.defaultStats().increasePotency(Math.max(0, level - 1));
-        if (!spell.conditionsMet(world, caster) || !spell.conditionsMet(world, caster, stats)) {
+        LivingEntity conditionTarget = prototype instanceof com.Polarice3.Goety.common.magic.spells.SoulHealSpell
+            || prototype instanceof com.Polarice3.Goety.common.magic.spells.IronHideSpell
+            ? top.cnpcmagic.provider.SupportSpell.recipient(caster) : caster;
+        if (!spell.conditionsMet(world, conditionTarget) || !spell.conditionsMet(world, conditionTarget, stats)) {
             return null;
         }
         if (spell instanceof ITouchSpell touch && !touch.targetConditions(world, caster, target, staff, stats)) {
@@ -149,7 +152,10 @@ public final class GoetyAdapter {
                 return true;
             }
             ServerLevel world = (ServerLevel) caster.level();
-            if (!spell.conditionsMet(world, caster) || !spell.conditionsMet(world, caster, stats)) {
+            LivingEntity conditionTarget = spell instanceof com.Polarice3.Goety.common.magic.spells.SoulHealSpell
+                || spell instanceof com.Polarice3.Goety.common.magic.spells.IronHideSpell
+                ? top.cnpcmagic.provider.SupportSpell.recipient(caster) : caster;
+            if (!spell.conditionsMet(world, conditionTarget) || !spell.conditionsMet(world, conditionTarget, stats)) {
                 cancel(caster);
                 return true;
             }

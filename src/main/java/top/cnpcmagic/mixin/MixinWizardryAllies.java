@@ -16,6 +16,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class MixinWizardryAllies {
     @Inject(method = "isAllied", at = @At("RETURN"), cancellable = true, remap = false)
     private static void cnpcmagic$npcAllies(LivingEntity caster, Entity target, CallbackInfoReturnable<Boolean> cir) {
+        if (caster instanceof EntityNPCInterface npc && target instanceof LivingEntity living
+            && top.cnpcmagic.server.ScriptMagic.getCastTarget(caster) != null
+            && top.cnpcmagic.provider.SupportSpell.ally(npc, top.cnpcmagic.server.ScriptMagic.getCastTarget(caster))) {
+            cir.setReturnValue(top.cnpcmagic.provider.SupportSpell.ally(npc, living));
+            return;
+        }
         if (!cir.getReturnValueZ() && caster instanceof EntityNPCInterface npc && (npc.getOwner() == target
             || target instanceof EntityNPCInterface other && npc.faction.id == other.faction.id
             || target instanceof Player player && npc.faction.isFriendlyToPlayer(player))) cir.setReturnValue(true);

@@ -11,5 +11,7 @@ public interface MagicProvider {
 
     default boolean requiresMeleeTarget(String spellId) { return false; }
 
+    default SupportSpell supportSpell(LivingEntity caster, String spellId) { return null; }
+
     MagicCast startCast(LivingEntity caster, String spellId, int level, LivingEntity target);
 }

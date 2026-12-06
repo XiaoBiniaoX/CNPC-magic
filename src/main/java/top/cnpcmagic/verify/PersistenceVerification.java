@@ -74,7 +74,9 @@ final class PersistenceVerification {
                 check(runtime.getReturn(RECOVERY).getDouble("x") == 17.5, "external player return survives restart");
                 check(runtime.getSummon(SUMMON).getLong("CNPCMagicExpires") == 12345, "external summon metadata survives restart");
             }
-            check(Files.isRegularFile(reload ? legacyFile.resolveSibling("cnpcmagic_npc_data.dat.migration-backup") : legacyFile), "legacy SavedData kept as migration backup");
+            check(Files.isRegularFile(legacyFile) && NbtIo.readCompressed(legacyFile.toFile()).getCompound("data")
+                .getCompound("npcs").getCompound(LEGACY.toString()).getCompound("cnpcmagic").getString("spell").equals("cnpcmagic:legacy_probe"),
+                "original legacy SavedData retained without overwriting");
             for (String category : List.of("magic_rules", "magic_library", "magic_runtime")) {
                 CompoundTag root = NbtIo.readCompressed(CnpcPlusData.file(category));
                 check(root.contains("Owner") && root.getInt("MigrationState") == 5 && root.getCompound("Data").contains("CNPCMagicPayload"), "real CNPCplus format " + category);

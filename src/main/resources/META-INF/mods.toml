@@ -16,6 +16,13 @@ description='''为 Custom NPCs 的 NPC 编辑界面增加“魔法”页签：
 
 # 基础依赖
 [[dependencies.cnpcmagic]]
+    modId="npcpathfindinglegacy"
+    mandatory=false
+    versionRange="[2.1.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.cnpcmagic]]
     modId="forge"
     mandatory=true
     versionRange="[47,)"
@@ -56,7 +63,7 @@ description='''为 Custom NPCs 的 NPC 编辑界面增加“魔法”页签：
 [[dependencies.cnpcmagic]]
     modId="cnpcplus"
     mandatory=true
-    versionRange="[4.0.6,)"
+    versionRange="[4.2.0,)"
     ordering="AFTER"
     side="BOTH"
 

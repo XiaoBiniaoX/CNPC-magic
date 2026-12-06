@@ -38,6 +38,7 @@ public class CNPCMagic {
             if (ModList.get().isLoaded("irons_spellbooks")) {
                 try {
                     MagicProviders.register(new IronProvider());
+                    MinecraftForge.EVENT_BUS.register(top.cnpcmagic.compat.iron.IronCombat.class);
                 } catch (Throwable t) {
                     LOGGER.error("Failed to register Iron's Spellbooks provider", t);
                 }
@@ -67,6 +68,7 @@ public class CNPCMagic {
             if (Boolean.getBoolean("cnpcmagic.verify.wizardry")) MinecraftForge.EVENT_BUS.register(top.cnpcmagic.verify.WizardryVerification.class);
             if (Boolean.getBoolean("cnpcmagic.verify.wizardryCatalog")) MinecraftForge.EVENT_BUS.register(top.cnpcmagic.verify.WizardryCatalogVerification.class);
             if (Boolean.getBoolean("cnpcmagic.verify.ironCatalog")) MinecraftForge.EVENT_BUS.register(top.cnpcmagic.verify.IronCatalogVerification.class);
+            if (Boolean.getBoolean("cnpcmagic.verify.mobility")) MinecraftForge.EVENT_BUS.register(top.cnpcmagic.verify.MobilityVerification.class);
             if (Boolean.getBoolean("cnpcmagic.verify")) {
                 MinecraftForge.EVENT_BUS.register(top.cnpcmagic.verify.MagicVerification.class);
                 MinecraftForge.EVENT_BUS.register(top.cnpcmagic.verify.MagicScriptVerification.class);

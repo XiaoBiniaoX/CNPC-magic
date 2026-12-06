@@ -16,7 +16,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
-/** Uses CNPCplus 4.0.6's verified external store; SavedData supplies only the world lifecycle. */
+/** Uses CNPCplus 4.2.0+'s verified external store; SavedData supplies only the world lifecycle. */
 public abstract class CnpcPlusData extends SavedData {
     private static final String REFERENCE = "CNPCMagicStoreId", STATE = "CNPCMagicStoreState", PAYLOAD = "CNPCMagicPayload";
     private static final Constructor<?> CONSTRUCTOR;

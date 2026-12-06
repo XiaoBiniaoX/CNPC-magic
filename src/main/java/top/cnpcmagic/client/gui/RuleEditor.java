@@ -49,11 +49,14 @@ final class RuleEditor {
         compact(x + cell, y + 45, cell - 3, "cnpcmagic.gui.casts", !rule.independent);
         compact(x + cell * 2, y + 45, w - cell * 2, "cnpcmagic.gui.cooldown", true);
 
-        editor.label(x, y + 71, "conditions");
+        editor.button(x, y + 67, w, rule.speechEnabled ? "speechOn" : "speechOff", () -> {
+            if (editor.flushDetail()) editor.client().setScreen(new SpeechEditor(editor, rule));
+        });
+        editor.label(x, y + 93, "conditions");
         var c = rule.conditions;
-        editor.segments(x + Math.min(85, w / 3), y + 66, w - Math.min(85, w / 3), new String[]{"matchAll", "matchAny"}, c.any ? 1 : 0, i -> c.any = i == 1);
+        editor.segments(x + Math.min(85, w / 3), y + 88, w - Math.min(85, w / 3), new String[]{"matchAll", "matchAny"}, c.any ? 1 : 0, i -> c.any = i == 1);
         var types = RuleConditions.Type.values();
-        conditionX = x; conditionY = y + 88;
+        conditionX = x; conditionY = y + 110;
         visibleConditions = Math.max(1, Math.min(types.length, (bottom - conditionY) / 20));
         firstCondition = Math.min(firstCondition, types.length - visibleConditions);
         for (int i = firstCondition; i < firstCondition + visibleConditions; i++) {

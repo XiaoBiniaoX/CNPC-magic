@@ -37,6 +37,27 @@ public final class BuiltinSpell implements MagicProvider {
     public String getId() { return "cnpcmagic"; }
     public boolean isValidSpell(String id) { var key = ResourceLocation.tryParse(id); return key != null && key.getNamespace().equals(getId()); }
     public int getMaxLevel(String id) { return 10; }
+    public SupportSpell supportSpell(LivingEntity caster, String id) {
+        SpellDefinition d = SpellLibrary.get(caster.getServer()).spells.get(id);
+        return supportSpell(d);
+    }
+    private static SupportSpell supportSpell(SpellDefinition d) {
+        if (d == null || d.filter == Filter.ENEMIES || d.filter == Filter.SELF || d.delivery == Delivery.SELF) return null;
+        boolean healing = false;
+        List<net.minecraft.world.effect.MobEffect> buffs = new ArrayList<>();
+        for (Effect effect : d.effects) if (effect.enabled) {
+            if (effect.type == EffectType.HEALING) healing = true;
+            else if (effect.type == EffectType.STATUS) {
+                var status = ForgeRegistries.MOB_EFFECTS.getValue(new ResourceLocation(effect.id));
+                if (status == null || !status.isBeneficial()) return null;
+                buffs.add(status);
+            } else if (effect.type != EffectType.VISUAL && effect.type != EffectType.AUDIO) return null;
+        }
+        if (!healing && buffs.isEmpty()) return null;
+        boolean heals = healing;
+        return new SupportSpell(d.range, target -> heals && target.getHealth() < target.getMaxHealth()
+            || buffs.stream().anyMatch(effect -> !target.hasEffect(effect)));
+    }
     public MagicCast startCast(LivingEntity caster, String id, int level, LivingEntity target) {
         // CastingService takes this branch directly with its complete target descriptor.
         SpellDefinition d = SpellLibrary.get(caster.getServer()).spells.get(id);
@@ -48,7 +69,12 @@ public final class BuiltinSpell implements MagicProvider {
         public Bolt(EntityType<? extends Bolt> type, Level level) { super(type, level); }
         protected Item getDefaultItem() { return Items.AMETHYST_SHARD; }
         @Override protected float getGravity() { return cast == null ? 0 : (float)cast.definition.gravity; }
-        @Override protected boolean canHitEntity(Entity entity) { return super.canHitEntity(entity) && (cast == null || entity instanceof LivingEntity l && cast.accepts(l)); }
+        @Override protected boolean canHitEntity(Entity entity) {
+            // Goety suppresses friendly collisions in Projectile globally, including healing bolts.
+            if (cast != null && cast.support)
+                return entity != getOwner() && entity.canBeHitByProjectile() && entity instanceof LivingEntity living && cast.accepts(living);
+            return super.canHitEntity(entity) && (cast == null || entity instanceof LivingEntity living && cast.accepts(living));
+        }
         @Override public void tick() {
             if (!level().isClientSide && (cast == null || tickCount > cast.definition.duration || getOwner() == null || !getOwner().isAlive())) { discard(); return; }
             if (cast != null && cast.definition.homing && cast.context.target().entity() != null) {
@@ -70,6 +96,7 @@ public final class BuiltinSpell implements MagicProvider {
         final CastingService.Context context;
         final SpellDefinition definition;
         final ServerLevel world;
+        private final boolean support;
         private final List<Pending> pending = new ArrayList<>();
         private int age;
         private boolean released, successful, ended;
@@ -77,6 +104,7 @@ public final class BuiltinSpell implements MagicProvider {
         private final Set<UUID> summons = new HashSet<>();
         Cast(CastingService.Context context, SpellDefinition definition) {
             this.context = context; this.definition = definition; world = (ServerLevel)context.caster().level();
+            support = context.source().equals("npc_ai") && supportSpell(definition) != null;
             NpcAnimationSync.play(context.caster(), "cnpcmagic:cast", Math.max(10, definition.castTicks + (definition.delivery == Delivery.CHANNEL ? definition.duration : 10)));
         }
         public boolean tick(LivingEntity caster, LivingEntity target) {
@@ -128,6 +156,7 @@ public final class BuiltinSpell implements MagicProvider {
         boolean accepts(LivingEntity entity) {
             if (!entity.isAlive() || entity.isRemoved() || entity.level() != world || entity.isSpectator()) return false;
             LivingEntity caster = context.caster();
+            if (support && caster instanceof noppes.npcs.entity.EntityNPCInterface npc) return SupportSpell.ally(npc, entity);
             boolean ally = entity == caster || caster.isAlliedTo(entity);
             return switch (definition.filter) { case ALL -> true; case SELF -> entity == caster; case ALLIES -> ally; case ENEMIES -> !ally; };
         }

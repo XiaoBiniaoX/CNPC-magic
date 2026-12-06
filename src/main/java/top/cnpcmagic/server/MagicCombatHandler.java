@@ -14,6 +14,7 @@ import top.cnpcmagic.data.MagicRule;
 import top.cnpcmagic.provider.MagicProvider;
 import top.cnpcmagic.provider.MagicProviders;
 import top.cnpcmagic.provider.MagicCast;
+import top.cnpcmagic.provider.SupportSpell;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -40,8 +41,12 @@ public final class MagicCombatHandler {
             return;
         }
         LivingEntity target = npc.getTarget();
+        if (target != null && (!target.isAlive() || target.isRemoved() || target.level() != npc.level())) target = null;
+        SpellMobility.Threat threat = SpellMobility.threat(npc, target);
+        if (net.minecraftforge.fml.ModList.get().isLoaded("irons_spellbooks"))
+            top.cnpcmagic.compat.iron.IronCombat.tick(npc, target, threat);
         NpcState state = STATES.get(npc.getUUID());
-        if (target == null || !target.isAlive() || target.level() != npc.level()) {
+        if (target == null && !npc.hasOwner()) {
             if (state != null) cancelAll(npc, state);
             return;
         }
@@ -56,8 +61,19 @@ public final class MagicCombatHandler {
         for (MagicProvider provider : MagicProviders.all()) {
             for (MagicRule rule : store.getRules(npc, provider.getId())) entries.add(new Entry(provider, rule));
         }
-        tickOrdered(npc, target, state, now, entries.stream().filter(e -> !e.rule.independent)
-            .sorted(Comparator.comparingInt(e -> e.rule.sequenceOrder())).toList());
+        List<Entry> ordered = entries.stream().filter(e -> !e.rule.independent)
+            .sorted(Comparator.comparingInt(e -> e.rule.sequenceOrder())).toList();
+        if (target != null && threat != null && state.active == null) {
+            for (int i = 0; i < ordered.size(); i++) {
+                MagicRule rule = ordered.get(i).rule;
+                if (rule.enabled && SpellMobility.defensive(rule.spellId)
+                    && state.rules.computeIfAbsent(rule, key -> new RuleState()).isReady(now)
+                    && rule.conditions.test(npc, target, rule.range)) {
+                    state.nextIndex = i; state.nextCast = now; break;
+                }
+            }
+        }
+        tickOrdered(npc, target, state, now, ordered);
         tickIndependent(npc, target, state, now, entries);
         // Editor saves normally reset the state; also handle rules removed by in-process integrations.
         for (MagicRule rule : new ArrayList<>(state.rules.keySet())) {
@@ -70,15 +86,16 @@ public final class MagicCombatHandler {
 
     private static void tickOrdered(EntityNPCInterface npc, LivingEntity target, NpcState state, long now, List<Entry> entries) {
         if (state.active != null) {
-            if (!target.getUUID().equals(state.target) || entries.stream().noneMatch(e -> e.rule == state.activeRule)
-                || !state.activeRule.enabled) {
+            Entry activeEntry = entries.stream().filter(e -> e.rule == state.activeRule).findFirst().orElse(null);
+            if (activeEntry == null || !state.activeRule.enabled || !continues(npc, target, state.target, activeEntry)) {
                 cancel(npc, state);
                 return;
             }
-            face(npc, target);
+            LivingEntity recipient = state.target;
+            if (recipient != npc) face(npc, recipient);
             try {
                 RuleState owner = state.rules.get(state.activeRule);
-                if (NpcAnimationSync.withOwner(owner, true, () -> state.active.tick(npc, target))) {
+                if (NpcAnimationSync.withOwner(owner, true, () -> state.active.tick(npc, recipient))) {
                     MagicRule rule = state.activeRule;
                     boolean success = state.active.wasSuccessful();
                     state.active = null;
@@ -87,7 +104,7 @@ public final class MagicCombatHandler {
                         if (owner.completed(now, rule)) {
                             state.nextIndex++;
                         }
-                        if (state.meleeFollowup) meleeFollowup(npc, target);
+                        if (state.meleeFollowup) meleeFollowup(npc, recipient);
                     } else {
                         owner.readyAt = now + 20;
                         state.nextIndex++;
@@ -114,20 +131,20 @@ public final class MagicCombatHandler {
             if (!runtime.isReady(now)) {
                 continue;
             }
-            if (!rule.conditions.test(npc, target, rule.range)) {
-                continue;
-            }
-            face(npc, target);
+            LivingEntity recipient = selectTarget(npc, target, entry);
+            if (recipient == null) continue;
+            if (recipient != npc) face(npc, recipient);
             try {
                 MagicCast cast = NpcAnimationSync.withOwner(runtime, true,
                     () -> top.cnpcmagic.casting.CastingService.start(npc, rule.spellId, rule.level,
-                        top.cnpcmagic.casting.SpellTarget.entity(target), "npc_ai").cast());
+                        top.cnpcmagic.casting.SpellTarget.entity(recipient), "npc_ai").cast());
                 if (cast != null) {
                     state.active = cast;
                     state.activeRule = rule;
-                    state.meleeFollowup = entry.provider.requiresMeleeTarget(rule.spellId);
-                    state.target = target.getUUID();
+                    state.meleeFollowup = entry.provider.supportSpell(npc, rule.spellId) == null && entry.provider.requiresMeleeTarget(rule.spellId);
+                    state.target = recipient;
                     state.nextIndex = index;
+                    speak(npc, rule);
                     return;
                 }
                 runtime.readyAt = now + 20;
@@ -152,18 +169,19 @@ public final class MagicCombatHandler {
             }
             RuleState owner = runtime;
             if (runtime.active != null) {
-                if (!target.getUUID().equals(runtime.target)) {
+                if (!continues(npc, target, runtime.target, entry)) {
                     cancelIndependent(npc, runtime);
                     continue;
                 }
-                face(npc, target);
+                LivingEntity recipient = runtime.target;
+                if (recipient != npc) face(npc, recipient);
                 try {
-                    if (NpcAnimationSync.withOwner(owner, false, () -> owner.active.tick(npc, target))) {
+                    if (NpcAnimationSync.withOwner(owner, false, () -> owner.active.tick(npc, recipient))) {
                         boolean success = runtime.active.wasSuccessful();
                         runtime.active = null;
                         if (success) {
                             runtime.completed(now, rule);
-                            if (entry.provider.requiresMeleeTarget(rule.spellId)) meleeFollowup(npc, target);
+                            if (entry.provider.supportSpell(npc, rule.spellId) == null && entry.provider.requiresMeleeTarget(rule.spellId)) meleeFollowup(npc, recipient);
                         } else runtime.readyAt = now + 20;
                     }
                 } catch (RuntimeException | LinkageError e) {
@@ -173,13 +191,18 @@ public final class MagicCombatHandler {
                 }
                 continue;
             }
-            if (!runtime.isReady(now) || !rule.conditions.test(npc, target, rule.range)) continue;
-            face(npc, target);
+            if (!runtime.isReady(now)) continue;
+            LivingEntity recipient = selectTarget(npc, target, entry);
+            if (recipient == null) continue;
+            if (recipient != npc) face(npc, recipient);
             try {
                 runtime.active = NpcAnimationSync.withOwner(owner, false,
                     () -> top.cnpcmagic.casting.CastingService.start(npc, rule.spellId, rule.level,
-                        top.cnpcmagic.casting.SpellTarget.entity(target), "npc_ai").cast());
-                if (runtime.active != null) runtime.target = target.getUUID();
+                        top.cnpcmagic.casting.SpellTarget.entity(recipient), "npc_ai").cast());
+                if (runtime.active != null) {
+                    runtime.target = recipient;
+                    speak(npc, rule);
+                }
                 else runtime.readyAt = now + 20;
             } catch (RuntimeException | LinkageError e) {
                 runtime.readyAt = now + 100;
@@ -187,6 +210,44 @@ public final class MagicCombatHandler {
                 CNPCMagic.LOGGER.error("NPC {} failed to start independent {}", npc.getUUID(), rule.spellId, e);
             }
         }
+    }
+
+    private static LivingEntity selectTarget(EntityNPCInterface npc, LivingEntity enemy, Entry entry) {
+        SupportSpell support = entry.provider.supportSpell(npc, entry.rule.spellId);
+        if (support == null) return enemy != null && entry.rule.conditions.test(npc, enemy, entry.rule.range) ? enemy : null;
+        double range = Math.min(entry.rule.range, support.range());
+        java.util.function.Predicate<LivingEntity> eligible = candidate -> supportTarget(npc, candidate, range)
+            && support.needed().test(candidate) && entry.rule.conditions.test(npc, candidate, entry.rule.range);
+        if (npc.hasOwner()) {
+            LivingEntity owner = npc.getOwner();
+            if (owner != null && eligible.test(owner)) return owner;
+        } else if (enemy != null) {
+            LivingEntity ally = npc.level().getEntitiesOfClass(EntityNPCInterface.class, npc.getBoundingBox().inflate(range),
+                other -> other != npc && SupportSpell.ally(npc, other) && eligible.test(other)).stream()
+                .min(Comparator.<LivingEntity>comparingDouble(other -> other.getHealth() / other.getMaxHealth())
+                    .thenComparingDouble(npc::distanceToSqr)).orElse(null);
+            if (ally != null) return ally;
+        }
+        return enemy != null && eligible.test(npc) ? npc : null;
+    }
+
+    private static boolean supportTarget(EntityNPCInterface npc, LivingEntity target, double range) {
+        return target != null && target.isAlive() && !target.isRemoved() && !target.isSpectator()
+            && target.level() == npc.level() && npc.distanceToSqr(target) <= range * range
+            && (target == npc || npc.hasLineOfSight(target));
+    }
+
+    private static boolean continues(EntityNPCInterface npc, LivingEntity enemy, LivingEntity recipient, Entry entry) {
+        SupportSpell support = entry.provider.supportSpell(npc, entry.rule.spellId);
+        if (support == null) return enemy != null && recipient == enemy;
+        return supportTarget(npc, recipient, Math.min(entry.rule.range, support.range())) && SupportSpell.ally(npc, recipient)
+            && (recipient != npc || enemy != null);
+    }
+
+    private static void speak(EntityNPCInterface npc, MagicRule rule) {
+        if (!rule.speechEnabled) return;
+        List<String> lines = java.util.Arrays.stream(rule.speechLines).filter(line -> !line.isBlank()).toList();
+        if (!lines.isEmpty()) npc.saySurrounding(new noppes.npcs.controllers.data.Line(lines.get(npc.getRandom().nextInt(lines.size()))));
     }
 
     private static void cancelIndependent(EntityNPCInterface npc, RuleState runtime) {
@@ -281,7 +342,7 @@ public final class MagicCombatHandler {
     }
 
     private static final class NpcState {
-        private UUID target;
+        private LivingEntity target;
         private int nextIndex;
         private long nextCast;
         private MagicCast active;
@@ -295,7 +356,7 @@ public final class MagicCombatHandler {
         private int casts;
         private long readyAt;
         private MagicCast active;
-        private UUID target;
+        private LivingEntity target;
 
         public boolean isReady(long now) {
             return now >= readyAt;

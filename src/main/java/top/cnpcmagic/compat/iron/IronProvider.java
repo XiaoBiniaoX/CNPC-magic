@@ -31,6 +31,11 @@ public class IronProvider implements MagicProvider {
     }
 
     @Override
+    public top.cnpcmagic.provider.SupportSpell supportSpell(LivingEntity caster, String id) {
+        return IronAdapter.supportSpell(id);
+    }
+
+    @Override
     public MagicCast startCast(LivingEntity caster, String spellId, int level, LivingEntity target) {
         return IronAdapter.startCast(caster, spellId, level, target);
     }

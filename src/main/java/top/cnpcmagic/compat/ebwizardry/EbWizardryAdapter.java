@@ -77,16 +77,20 @@ public final class EbWizardryAdapter {
             diagnose(spell, id, ctx, "pre_event_cancelled", false, -1, -1);
             return null;
         }
+        // BuffSpell applies to context.caster; potency is carried by modifiers, not recipient attributes.
+        LivingEntity recipient = spell instanceof BuffSpell && top.cnpcmagic.provider.MagicProviders.get("ebwizardry").supportSpell(caster, id) != null
+            ? top.cnpcmagic.provider.SupportSpell.recipient(caster) : caster;
+        EntityCastContext nativeContext = recipient == caster ? ctx : context(recipient, recipient, 0, modifiers);
         // A buff spell's client mirror returns early once the caster has the effect, and the effect sync packet
         // arrives before the cast packet, so NPC buff casts would never render. Mirror those before applying.
         boolean preBroadcast = spell.isInstantCast() && spell.requiresPacket() && spell instanceof BuffSpell buff
             && !buff.getMobEffects().isEmpty()
-            && !caster.getActiveEffectsMap().keySet().containsAll(buff.getMobEffects());
+            && !recipient.getActiveEffectsMap().keySet().containsAll(buff.getMobEffects());
         if (preBroadcast) {
-            broadcast(caster, target, spell, modifiers);
+            broadcast(recipient, target, spell, modifiers);
         }
         int constructsBefore = countFireSigils(id, ctx);
-        boolean accepted = spell.cast(ctx);
+        boolean accepted = spell.cast(nativeContext);
         int constructsAfter = countFireSigils(id, ctx);
         diagnose(spell, id, ctx, accepted
             ? constructsAfter > constructsBefore ? "construct_spawned" : "construct_not_observed"
@@ -102,7 +106,7 @@ public final class EbWizardryAdapter {
         } else {
             WizardryEventBus.fireEvent(new SpellCastEvent.Post(SpellCastEvent.Sources.NPC, spell, ctx));
             if (!preBroadcast && spell.requiresPacket()) {
-                broadcast(caster, target, spell, modifiers);
+                broadcast(recipient, target, spell, modifiers);
             }
             NpcAnimationSync.play(caster, id, 10);
         }
